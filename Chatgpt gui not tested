@@ -1,0 +1,461 @@
+-- Developer Toolkit (LocalScript)
+-- Place this in StarterPlayer > StarterPlayerScripts
+-- FOR USE IN YOUR OWN GAME ONLY. Do not use to exploit other games.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local localPlayer = Players.LocalPlayer
+local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+-- CONFIG (change defaults here)
+local TOGGLE_KEY = Enum.KeyCode.RightControl -- show/hide GUI
+local FLY_KEY = Enum.KeyCode.F -- toggle fly
+local TELEPORT_KEY = Enum.UserInputType.MouseButton2 -- right click teleport (UserInputType or KeyCode)
+local INFINITE_JUMP_KEY = Enum.KeyCode.Space
+local SPEED_KEY = Enum.KeyCode.LeftShift -- hold to increase speed
+local GUI_START_VISIBLE = true
+
+local DEFAULT_SPEED_MULT = 1
+local SPEED_BOOST_MULT = 2.5
+local FLY_SPEED = 60
+local TELEPORT_OFFSET = Vector3.new(0, 3, 0) -- spawn a little above ground when teleporting
+
+-- State
+local guiVisible = GUI_START_VISIBLE
+local flyEnabled = false
+local noclipEnabled = false
+local infJumpEnabled = false
+local espEnabled = false
+local speedMult = DEFAULT_SPEED_MULT
+
+-- Utility: safe get character members
+local function refreshCharacter()
+	character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+	humanoid = character:WaitForChild("Humanoid")
+end
+localPlayer.CharacterAdded:Connect(function()
+	wait(0.1)
+	refreshCharacter()
+end)
+
+-- BUILD UI
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DevToolkitGUI"
+screenGui.IgnoreGuiInset = true
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "Main"
+mainFrame.Size = UDim2.fromOffset(380, 360)
+mainFrame.Position = UDim2.new(0.02, 0, 0.12, 0)
+mainFrame.BackgroundTransparency = 0.12
+mainFrame.BackgroundColor3 = Color3.fromRGB(28,28,30)
+mainFrame.BorderSizePixel = 0
+mainFrame.Parent = screenGui
+
+-- Header
+local header = Instance.new("TextLabel", mainFrame)
+header.Size = UDim2.new(1, 0, 0, 36)
+header.Position = UDim2.new(0,0,0,0)
+header.BackgroundTransparency = 0.1
+header.Text = "Developer Toolkit"
+header.TextColor3 = Color3.new(1,1,1)
+header.Font = Enum.Font.GothamBold
+header.TextSize = 18
+header.TextXAlignment = Enum.TextXAlignment.Left
+header.PaddingLeft = UDim.new(0, 12)
+
+-- Drag behavior
+local dragInput, dragStart, startPos
+local dragging = false
+local function update(input)
+	local delta = input.Position - dragStart
+	mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPos = mainFrame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+header.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		dragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		update(input)
+	end
+end)
+
+-- Simple UI builder function
+local function makeToggle(parent, y, text, initial)
+	local lbl = Instance.new("TextLabel", parent)
+	lbl.Size = UDim2.new(0.6, 0, 0, 30)
+	lbl.Position = UDim2.new(0.03, 0, 0, y)
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(220,220,220)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	local btn = Instance.new("TextButton", parent)
+	btn.Size = UDim2.new(0.33, 0, 0, 30)
+	btn.Position = UDim2.new(0.64, 0, 0, y)
+	btn.Text = initial and "ON" or "OFF"
+	btn.TextColor3 = initial and Color3.fromRGB(0,200,120) or Color3.fromRGB(200,80,80)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 14
+	btn.BackgroundTransparency = 0.12
+	btn.BorderSizePixel = 0
+	return btn
+end
+
+local btnFly = makeToggle(mainFrame, 56, "Fly (F)", false)
+local btnInfJump = makeToggle(mainFrame, 96, "Infinite Jump", false)
+local btnNoclip = makeToggle(mainFrame, 136, "Noclip", false)
+local btnESP = makeToggle(mainFrame, 176, "ESP (Highlights)", false)
+
+-- Speed slider + label
+local speedLabel = Instance.new("TextLabel", mainFrame)
+speedLabel.Size = UDim2.new(0.6, 0, 0, 30)
+speedLabel.Position = UDim2.new(0.03,0,0,216)
+speedLabel.Text = "Speed multiplier"
+speedLabel.TextColor3 = Color3.fromRGB(220,220,220)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Font = Enum.Font.Gotham
+speedLabel.TextSize = 14
+speedLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local speedValue = Instance.new("TextLabel", mainFrame)
+speedValue.Size = UDim2.new(0.33,0,0,30)
+speedValue.Position = UDim2.new(0.64,0,0,216)
+speedValue.Text = tostring(DEFAULT_SPEED_MULT)
+speedValue.TextColor3 = Color3.fromRGB(200,200,200)
+speedValue.BackgroundTransparency = 0.12
+speedValue.Font = Enum.Font.GothamBold
+speedValue.TextSize = 14
+
+-- small hint/footer
+local footer = Instance.new("TextLabel", mainFrame)
+footer.Size = UDim2.new(1, -12, 0, 50)
+footer.Position = UDim2.new(0,6,1,-56)
+footer.BackgroundTransparency = 1
+footer.Text = "Right-Click to teleport | Hold Shift for speed boost | Built-in dev-only toolkit"
+footer.TextColor3 = Color3.fromRGB(170,170,170)
+footer.Font = Enum.Font.Gotham
+footer.TextSize = 12
+footer.TextWrapped = true
+footer.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Small status indicator
+local statusLabel = Instance.new("TextLabel", mainFrame)
+statusLabel.Size = UDim2.new(1, -12, 0, 24)
+statusLabel.Position = UDim2.new(0,6,1,-86)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: Ready"
+statusLabel.TextColor3 = Color3.fromRGB(200,200,200)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 13
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Helper: update button visuals
+local function setBtnOn(btn, on)
+	btn.Text = on and "ON" or "OFF"
+	btn.TextColor3 = on and Color3.fromRGB(0,200,120) or Color3.fromRGB(200,80,80)
+end
+
+-- GUI visibility toggle
+local function setGuiVisible(v)
+	guiVisible = v
+	screenGui.Enabled = v
+end
+setGuiVisible(guiVisible)
+
+-- Input handling
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	-- Toggle GUI
+	if input.KeyCode == TOGGLE_KEY then
+		setGuiVisible(not guiVisible)
+	end
+
+	-- Fly toggle (key)
+	if input.KeyCode == FLY_KEY then
+		flyEnabled = not flyEnabled
+		setBtnOn(btnFly, flyEnabled)
+		statusLabel.Text = "Status: Fly "..(flyEnabled and "enabled" or "disabled")
+	end
+
+	-- Infinite jump toggle
+	if input.KeyCode == INFINITE_JUMP_KEY and infJumpEnabled then
+		-- handled via Humanoid.Jumping event below
+	end
+
+	-- Speed hold: handled by InputChanged / InputEnded
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		if input.KeyCode == SPEED_KEY then
+			speedMult = SPEED_BOOST_MULT
+			speedValue.Text = string.format("%.2f", speedMult)
+		end
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		if input.KeyCode == SPEED_KEY then
+			speedMult = DEFAULT_SPEED_MULT
+			speedValue.Text = string.format("%.2f", speedMult)
+		end
+	end
+end)
+
+-- Button on-clicks
+btnFly.MouseButton1Click:Connect(function()
+	flyEnabled = not flyEnabled
+	setBtnOn(btnFly, flyEnabled)
+	statusLabel.Text = "Status: Fly "..(flyEnabled and "enabled" or "disabled")
+end)
+btnInfJump.MouseButton1Click:Connect(function()
+	infJumpEnabled = not infJumpEnabled
+	setBtnOn(btnInfJump, infJumpEnabled)
+	statusLabel.Text = "Status: Infinite Jump "..(infJumpEnabled and "enabled" or "disabled")
+end)
+btnNoclip.MouseButton1Click:Connect(function()
+	noclipEnabled = not noclipEnabled
+	setBtnOn(btnNoclip, noclipEnabled)
+	statusLabel.Text = "Status: Noclip "..(noclipEnabled and "enabled" or "disabled")
+end)
+btnESP.MouseButton1Click:Connect(function()
+	espEnabled = not espEnabled
+	setBtnOn(btnESP, espEnabled)
+	statusLabel.Text = "Status: ESP "..(espEnabled and "enabled" or "disabled")
+end)
+
+-- Fly implementation (camera-relative)
+local flyBodyVelocity
+local flyDir = Vector3.new()
+local camera = workspace.CurrentCamera
+local function startFly()
+	if flyBodyVelocity and flyBodyVelocity.Parent then return end
+	refreshCharacter()
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	flyBodyVelocity = Instance.new("BodyVelocity")
+	flyBodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+	flyBodyVelocity.P = 2000
+	flyBodyVelocity.Velocity = Vector3.new(0,0,0)
+	flyBodyVelocity.Parent = root
+	humanoid.PlatformStand = true
+end
+local function stopFly()
+	if flyBodyVelocity then
+		flyBodyVelocity:Destroy()
+		flyBodyVelocity = nil
+	end
+	pcall(function() humanoid.PlatformStand = false end)
+end
+
+-- Movement input for fly
+local keysDown = {}
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		keysDown[input.KeyCode] = true
+	end
+end)
+UserInputService.InputEnded:Connect(function(input, processed)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		keysDown[input.KeyCode] = nil
+	end
+end)
+
+-- Teleport to mouse (right click)
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.UserInputType == TELEPORT_KEY or (input.UserInputType == Enum.UserInputType.MouseButton2 and TELEPORT_KEY == Enum.UserInputType.MouseButton2) then
+		-- Raycast from camera to mouse
+		local mousePos = UserInputService:GetMouseLocation()
+		local unitRay = camera:ScreenPointToRay(mousePos.X, mousePos.Y)
+		local ray = Ray.new(unitRay.Origin, unitRay.Direction * 1000)
+		local hit, pos = workspace:FindPartOnRayWithIgnoreList(ray, {character})
+		if hit and pos then
+			refreshCharacter()
+			local root = character:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.CFrame = CFrame.new(pos + TELEPORT_OFFSET)
+				statusLabel.Text = "Status: Teleported"
+			end
+		end
+	end
+end)
+
+-- Infinite jump: allow repeated jumps
+humanoid.Jumping:Connect(function(active)
+	if infJumpEnabled and active then
+		-- small anti-exploit safety: only allow if player is in-game character and alive
+		refreshCharacter()
+		if humanoid and humanoid.Health > 0 then
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end)
+
+-- Noclip logic
+local function applyNoclip()
+	if not noclipEnabled then return end
+	refreshCharacter()
+	for _, part in pairs(character:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.CanCollide = false
+		end
+	end
+end
+RunService.Stepped:Connect(function()
+	if noclipEnabled then
+		applyNoclip()
+	end
+end)
+
+-- ESP: simple highlight for other players' HumanoidRootPart
+local highlights = {}
+local function enableESP()
+	-- create highlights for players (except local)
+	for _, p in pairs(Players:GetPlayers()) do
+		if p ~= localPlayer then
+			if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+				local hrp = p.Character.HumanoidRootPart
+				if not highlights[p] then
+					local hl = Instance.new("SelectionBox")
+					hl.Adornee = hrp
+					hl.SurfaceTransparency = 0.7
+					hl.LineThickness = 0.02
+					hl.Color3 = Color3.fromRGB(255, 120, 0)
+					hl.Parent = playerGui
+					highlights[p] = hl
+				end
+			end
+		end
+	end
+end
+local function disableESP()
+	for p, hl in pairs(highlights) do
+		if hl and hl.Parent then hl:Destroy() end
+		highlights[p] = nil
+	end
+end
+Players.PlayerAdded:Connect(function(p)
+	p.CharacterAdded:Connect(function()
+		if espEnabled then
+			wait(0.25)
+			enableESP()
+		end
+	end)
+end)
+Players.PlayerRemoving:Connect(function(p)
+	if highlights[p] then
+		if highlights[p].Parent then highlights[p]:Destroy() end
+		highlights[p] = nil
+	end
+end)
+
+-- Speed multiplier application
+RunService.RenderStepped:Connect(function(dt)
+	-- apply speed multiplier to WalkSpeed
+	if character and character:FindFirstChild("Humanoid") then
+		local baseWalk = 16
+		humanoid.WalkSpeed = baseWalk * speedMult
+	end
+
+	-- fly velocity control
+	if flyEnabled then
+		startFly()
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if root and flyBodyVelocity then
+			local forward = camera.CFrame.LookVector
+			local right = camera.CFrame.RightVector
+			local up = Vector3.new(0,1,0)
+			local move = Vector3.new()
+			if keysDown[Enum.KeyCode.W] then move = move + forward end
+			if keysDown[Enum.KeyCode.S] then move = move - forward end
+			if keysDown[Enum.KeyCode.A] then move = move - right end
+			if keysDown[Enum.KeyCode.D] then move = move + right end
+			if keysDown[Enum.KeyCode.E] then move = move + up end
+			if keysDown[Enum.KeyCode.Q] then move = move - up end
+			if move.Magnitude > 0 then move = move.Unit end
+			flyBodyVelocity.Velocity = move * FLY_SPEED
+		end
+	else
+		stopFly()
+	end
+
+	-- ESP update if enabled
+	if espEnabled then
+		enableESP()
+	else
+		disableESP()
+	end
+end)
+
+-- Simple settings persistence during session (store attributes on Player)
+local function saveSessionSettings()
+	local s = {
+		guiVisible = guiVisible,
+		fly = flyEnabled,
+		noclip = noclipEnabled,
+		infJump = infJumpEnabled,
+		esp = espEnabled,
+		speed = speedMult
+	}
+	localPlayer:SetAttribute("DevToolkitSession", http and "blocked" or game:GetService("HttpService"):JSONEncode(s))
+end
+local function loadSessionSettings()
+	local raw = localPlayer:GetAttribute("DevToolkitSession")
+	if raw then
+		local ok, s = pcall(function() return game:GetService("HttpService"):JSONDecode(raw) end)
+		if ok and type(s) == "table" then
+			guiVisible = s.guiVisible or guiVisible
+			flyEnabled = s.fly or flyEnabled
+			noclipEnabled = s.noclip or noclipEnabled
+			infJumpEnabled = s.infJump or infJumpEnabled
+			espEnabled = s.esp or espEnabled
+			speedMult = s.speed or speedMult
+			setGuiVisible(guiVisible)
+			setBtnOn(btnFly, flyEnabled)
+			setBtnOn(btnNoclip, noclipEnabled)
+			setBtnOn(btnInfJump, infJumpEnabled)
+			setBtnOn(btnESP, espEnabled)
+			speedValue.Text = string.format("%.2f", speedMult)
+		end
+	end
+end
+-- load on startup
+pcall(loadSessionSettings)
+
+-- Clean-up on leaving
+localPlayer:GetPropertyChangedSignal("Parent"):Connect(function()
+	if not localPlayer.Parent then
+		pcall(saveSessionSettings)
+	end
+end)
+
+-- Final: show quick instruction on first run
+statusLabel.Text = "Status: Ready — Toggle GUI with "..tostring(TOGGLE_KEY)
+
+-- End of script
